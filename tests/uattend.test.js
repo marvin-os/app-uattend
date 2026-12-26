@@ -136,7 +136,7 @@ test("declaration: x-api-key header auth, POST defaults, three resources matchin
   assert.equal(byName.punches.primaryKey, "Id");
   assert.deepEqual(byName.punches.body, { UsePaging: true });
   assert.deepEqual(byName.punches.pagination, { style: "page", in: "body", pageParam: "PageNumber", sizeParam: "PageSize", size: 100, firstPage: 0 });
-  assert.deepEqual(byName.punches.incremental.range, { startParam: "StartDate", endParam: "EndDate", format: "date", in: "body", maxSpanDays: 90, historyStartDays: 730 });
+  assert.deepEqual(byName.punches.incremental.range, { startParam: "StartDate", endParam: "EndDate", format: "date", in: "body", maxSpanDays: 89, historyStartDays: 730 });
   assert.ok(byName.punches.incremental.range.maxSpanDays <= 90, "EndDate at most 3 months after StartDate");
   assert.equal(byName.punches.incremental.lookbackMinutes, 10080);
   assert.equal(byName.punches.incremental.reconcileDays, 30);
@@ -157,17 +157,17 @@ test("validator extension: body only on POST, no secrets in a body, in:body neve
   };
   // body on a GET resource / GET defaults
   assert.ok(errs((d) => (d.resources[0].method = "GET")).some((e) => /resources\[0\]\.body: only allowed with method "POST"/.test(e)));
-  assert.ok(errs((d) => (d.defaults = { body: {} })).some((e) => /\$\.defaults\.body: only allowed with method "POST"/.test(e)));
+  assert.ok(errs((d) => (d.defaults = { body: {} })).some((e) => /\$\.defaults\.body: only allowed with \$\.defaults\.method "POST"/.test(e)));
   assert.ok(errs((d) => (d.defaults.method = "PATCH")).some((e) => /\$\.defaults\.method: must be one of GET, POST/.test(e)));
   // a sensitive recipe field templated into a body
-  assert.ok(errs((d) => (d.resources[0].body = { key: "{fields.apiKey}" })).some((e) => /sensitive recipe field and cannot appear in a URL/.test(e)));
+  assert.ok(errs((d) => (d.resources[0].body = { key: "{fields.apiKey}" })).some((e) => /sensitive recipe field and cannot appear in a request body/.test(e)));
   // unknown / misplaced placeholders
-  assert.ok(errs((d) => (d.resources[0].body = { x: "{nope}" })).some((e) => /unknown placeholder \{nope\}/.test(e)));
-  assert.ok(errs((d) => (d.resources[0].body = { x: "{parent.UserId}" })).some((e) => /only allowed as \{parent\.<field>\} on a resource with a parent/.test(e)));
-  assert.ok(errs((d) => (d.resources[0].body = { x: "{window.start}" })).some((e) => /only allowed on a resource with an incremental window/.test(e)));
+  assert.ok(errs((d) => (d.resources[0].body = { x: "{nope}" })).some((e) => /placeholder \\{nope\\} is not one of/.test(e)));
+  assert.ok(errs((d) => (d.resources[0].body = { x: "{parent.UserId}" })).some((e) => /only allowed as \\{parent\\.<field>\\} of this resource's parent/.test(e)));
+  assert.ok(errs((d) => (d.resources[0].body = { x: "{window.start}" })).some((e) => /only allowed on a resource with incremental\\.range/.test(e)));
   assert.deepEqual(errs((d) => (d.resources[1].body = { UsePaging: true, From: "{window.start}", To: "{window.end}", Today: "{run.today}", Nested: { Ids: [1, "{run.today}"] } })), []);
   // pagination.in
-  assert.ok(errs((d) => (d.resources[0].pagination = { style: "link", in: "body" })).some((e) => /pagination\.in: "body" is not allowed for style "link"/.test(e)));
+  assert.ok(errs((d) => (d.resources[0].pagination = { style: "link", in: "body" })).some((e) => /pagination\\.in: "body" is not allowed with the link style/.test(e)));
   assert.ok(errs((d) => (d.resources[1].pagination.in = "header")).some((e) => /pagination\.in: must be one of query, body/.test(e)));
   assert.ok(errs((d) => (d.resources[1].method = "GET")).some((e) => /pagination\.in: "body" needs method "POST"/.test(e)));
   assert.ok(errs((d) => (d.resources[1].method = "GET")).some((e) => /incremental\.range\.in: "body" needs method "POST"/.test(e)));
@@ -176,14 +176,14 @@ test("validator extension: body only on POST, no secrets in a body, in:body neve
   assert.ok(errs((d) => (d.resources[1].incremental.range.maxSpanDays = "90")).some((e) => /maxSpanDays: must be an integer >= 1/.test(e)));
   assert.ok(errs((d) => (d.resources[1].incremental.range.historyStartDays = -1)).some((e) => /historyStartDays: must be an integer >= 1/.test(e)));
   assert.ok(errs((d) => (d.resources[1].incremental.range.format = "epoch")).some((e) => /range\.format: must be one of iso8601, unix, date/.test(e)));
-  assert.ok(errs((d) => (d.resources[1].incremental.param = "since")).some((e) => /incremental\.param: not allowed together with range/.test(e)));
+  assert.ok(errs((d) => (d.resources[1].incremental.param = "since")).some((e) => /incremental: must set exactly one of param, range/.test(e)));
   assert.ok(errs((d) => (d.resources[1].incremental.range.endParam = "StartDate")).some((e) => /endParam: must differ from startParam/.test(e)));
   assert.ok(errs((d) => (d.resources[1].incremental.range.extra = 1)).some((e) => /range\.extra: unknown key/.test(e)));
   // the single-param form still works and accepts format "date"
   assert.deepEqual(errs((d) => (d.resources[1].incremental = { param: "since", field: "PunchDate", format: "date" })), []);
   assert.deepEqual(errs((d) => (d.resources[1].incremental = { param: "since", field: "PunchDate", format: "iso8601" })), []);
   // parent placeholder: body carries it, so the path need not; drop it and the path rule bites
-  assert.ok(errs((d) => (d.resources[2].body = { Date: "{run.today}" })).some((e) => /path: must use \{parent\.UserId\}/.test(e)));
+  assert.ok(errs((d) => (d.resources[2].body = { Date: "{run.today}" })).some((e) => /path: must use \\{parent\\.UserId\\} \\(or the body or query must\\)/.test(e)));
   assert.deepEqual(errs((d) => ((d.resources[2].body = {}), (d.resources[2].path = "/timecards/{parent.UserId}"))), []);
   // unchanged core rules
   assert.ok(errs((d) => (d.resources[2].shape = "array")).some((e) => /needs pagination/.test(e)));

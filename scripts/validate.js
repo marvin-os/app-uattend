@@ -27,7 +27,7 @@
  *   - `node skills/<skill>/<cli>.js --help` exits 0;
  *   - app.dataSources[] `engine: declared` entries ↔ sources/<source>/marvinos-source.json,
  *     each validated with the REAL Apollo validator (scripts/vendor/source-declaration-schema.js,
- *     vendored from marvin-os/marvin development + the minimal POST/body/window extension
+ *     vendored verbatim from marvin-os/marvin feat/declared-source-post-body-windows (PR #6964)
  *     mirroring the core branch feat/declared-source-post-body-windows) exactly as
  *     app-bundle-ingestion.js checkSourceDeclarations() calls it: validateSourceDeclaration(
  *     declaration, { appSlug, recipe, builtinSources }) plus the folder / dataSources cross-checks;
@@ -473,7 +473,7 @@ for (const source of sourceDirs) {
     const resources = declaration.resources || [];
     const merge = resources.filter((r) => r.incremental).map((r) => r.name);
     const snapshot = resources.filter((r) => !r.incremental).map((r) => r.name);
-    ok(`${rel}: valid declaration (vendored source-declaration-schema + POST/body/window extension) — ${resources.length} resource(s); merge: ${merge.join(", ") || "-"}; snapshot: ${snapshot.join(", ") || "-"}; hash ${declarationHash(declaration).slice(0, 12)}`);
+    ok(`${rel}: valid declaration (vendored source-declaration-schema) — ${resources.length} resource(s); merge: ${merge.join(", ") || "-"}; snapshot: ${snapshot.join(", ") || "-"}; hash ${declarationHash(declaration).slice(0, 12)}`);
   }
   // Bundle-level sanity the design states but the validator leaves to the proxy/worker.
   const defaults = declaration.defaults || {};

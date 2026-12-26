@@ -49,7 +49,7 @@
           "endParam": "EndDate",
           "format": "date",
           "in": "body",
-          "maxSpanDays": 90,
+          "maxSpanDays": 89,
           "historyStartDays": 730
         },
         "field": "Id",

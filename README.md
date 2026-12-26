@@ -194,15 +194,12 @@ windows*). Until that PR is merged and deployed:
 - the key names / semantics may still move; the coordinator reconciles this
   file with the merged PR.
 
-`scripts/vendor/source-declaration-schema.js` is the core validator at the
-commit noted in its header **plus a minimal extension** (every added block
-is marked `POST-BODY-WINDOWS`) that mirrors the PR's rules so `npm run
-validate` passes offline. **Once the PR merges, re-vendor:** copy
+`scripts/vendor/source-declaration-schema.js` is a verbatim copy of the core
+validator from the PR branch `feat/declared-source-post-body-windows`
+(marvin-os/marvin#6964) so `npm run validate` passes offline. **Once the PR
+merges, re-vendor** it from `development` (copy
 `services/apollo-graphql/prisma/seeds/system-data/source-declaration-schema.js`
-over `scripts/vendor/source-declaration-schema.js` verbatim (keep the
-header, drop the extension), bump the commit, run `npm run validate && npm
-test`, and adjust `marvinos-source.json` to the final key names if they
-differ.
+over it, keep the header, run `npm run validate && npm test`).
 
 ## Dev notes
 

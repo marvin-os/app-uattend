@@ -1,30 +1,6 @@
 "use strict";
 
 /**
- * VENDORED COPY — do not edit here except to mirror a core change.
- * Origin: marvin-os/marvin, services/apollo-graphql/prisma/seeds/system-data/source-declaration-schema.js
- * at commit 26d1f8a5b010d36891069d9e062bd50642c3f345 (origin/development, the base of branch
- * feat/declared-source-post-body-windows).
- *
- * PLUS a minimal, clearly marked extension (search for "POST-BODY-WINDOWS") that
- * mirrors the keys the core PR on feat/declared-source-post-body-windows adds:
- *   - `method` ("GET" | "POST") on $.defaults and per resource;
- *   - `body` (JSON template; placeholders {fields.*}, {config.*}, {parent.<field>},
- *     {window.start}, {window.end}, {run.today}) on $.defaults and per resource,
- *     POST only, never a sensitive recipe field;
- *   - `pagination.in` ("query" | "body"; never "body" for style "link");
- *   - `incremental.range` {startParam, endParam, format, in, maxSpanDays, historyStartDays}
- *     as an alternative to the single `param`, and format "date" (yyyy-mm-dd);
- *   - a fan-out child may carry {parent.<field>} in its body instead of its path.
- * Once that PR merges, re-vendor the upstream file verbatim below this header
- * (dropping the extension) and bump the commit.
- *
- * Used by scripts/validate.js and tests/ to validate sources/uattend/marvinos-source.json
- * exactly as Apollo does at release ingestion (app-bundle-ingestion.js checkSourceDeclarations).
- */
-
-
-/**
  * Declared data source validator. An app bundle declares a REST warehouse sync
  * in sources/<source>/marvinos-source.json; this module is the single check
  * Apollo runs (seed + bundle ingestion) before the declaration is stored.
@@ -104,14 +80,12 @@ const PAGINATION_STYLES = {
   link: { required: [], optional: ["sizeParam", "size"] },
 };
 const END_KEYS = ["header", "totalHeader", "hasMoreAt", "lastPageAt"];
-// POST-BODY-WINDOWS: "date" (yyyy-mm-dd) joins the window formats.
 const INCREMENTAL_FORMATS = ["iso8601", "unix", "date"];
-// POST-BODY-WINDOWS: request method, where pagination / window params go,
-// the runtime placeholders a body or query string may carry, and the keys of
-// the date-range form of `incremental`.
+// `method`: a GET (the default) or a POST with a JSON `body` template.
 const METHODS = ["GET", "POST"];
-const PARAM_PLACEMENTS = ["query", "body"];
-const RUNTIME_PLACEHOLDERS = ["window.start", "window.end", "run.today"];
+// Ruling R27: where pagination (and a date range) parameters go.
+const PLACEMENTS = ["query", "body"];
+// Ruling R28: `incremental.range`, the date-range form of the window.
 const RANGE_KEYS = [
   "startParam",
   "endParam",
@@ -120,7 +94,11 @@ const RANGE_KEYS = [
   "maxSpanDays",
   "historyStartDays",
 ];
-const MAX_BODY_DEPTH = 4;
+// Runtime placeholders a body or query value may carry: the run's UTC date,
+// and on a date-range resource the chunk's bounds (R26 / R28).
+const RUN_TODAY = "run.today";
+const WINDOW_PLACEHOLDERS = ["window.start", "window.end"];
+const PARENT_PREFIX = "parent.";
 // What a resource's response (or its `recordsAt` target) is: a record array,
 // or on a fan-out child one record per parent (`object`).
 const SHAPES = ["array", "object"];
@@ -188,7 +166,13 @@ function recipeFieldMap(recipe, authMethod) {
  * a non-sensitive recipe field; `fields.<name>` may be any recipe field unless
  * `nonSensitiveOnly` is set (URL placeholders).
  */
-function checkReference(ref, fields, path, errors, { nonSensitiveOnly }) {
+function checkReference(
+  ref,
+  fields,
+  path,
+  errors,
+  { nonSensitiveOnly, where = "a URL" },
+) {
   const match = typeof ref === "string" ? REFERENCE_PATTERN.exec(ref) : null;
   if (!match) {
     errors.push(`${path}: "${ref}" must be fields.<name> or config.<name>`);
@@ -208,7 +192,7 @@ function checkReference(ref, fields, path, errors, { nonSensitiveOnly }) {
     errors.push(`${path}: ${ref} names a sensitive recipe field`);
   } else if (nonSensitiveOnly && field.sensitive) {
     errors.push(
-      `${path}: ${ref} is a sensitive recipe field and cannot appear in a URL`,
+      `${path}: ${ref} is a sensitive recipe field and cannot appear in ${where}`,
     );
   }
 }
@@ -474,16 +458,14 @@ function validatePagination(pagination, path, errors, { partial }) {
     return;
   }
   const keys = [...spec.required, ...spec.optional];
-  // POST-BODY-WINDOWS: `in` places the page/offset/cursor params on the JSON
-  // body instead of the query string; a Link header walk has no params to place.
   checkKeys(pagination, ["style", "end", "in", ...keys], path, errors);
   if (pagination.in !== undefined) {
-    if (!PARAM_PLACEMENTS.includes(pagination.in))
-      errors.push(
-        `${path}.in: must be one of ${PARAM_PLACEMENTS.join(", ")}`,
-      );
+    if (!PLACEMENTS.includes(pagination.in))
+      errors.push(`${path}.in: must be one of ${PLACEMENTS.join(", ")}`);
     else if (pagination.in === "body" && pagination.style === "link")
-      errors.push(`${path}.in: "body" is not allowed for style "link"`);
+      errors.push(
+        `${path}.in: "body" is not allowed with the link style; a next link is a URL`,
+      );
   }
   for (const key of spec.required) {
     if (pagination[key] === undefined && !partial)
@@ -525,13 +507,65 @@ function validatePagination(pagination, path, errors, { partial }) {
 }
 
 /**
- * POST-BODY-WINDOWS: the date-range form of `incremental`. The run's window
- * [since, observed_at] is sent as two params (start / end) formatted per
- * `format`, split into consecutive chunks of at most `maxSpanDays`; a full
- * read starts `historyStartDays` (default 365) before observed_at because a
- * date-range API has no "all time" query.
+ * `incremental`: the window on the wire. Either `param` (one `since` filter,
+ * with the record `field` it compares and its `format`) or, ruling R28,
+ * `range` (`startParam` / `endParam` bounds, `format`, `in`, an optional
+ * `maxSpanDays` chunk size and `historyStartDays` for a full read; `field`
+ * optional). `effectiveMethod` is the resource's: range bounds in the body
+ * need a POST.
  */
-function validateIncrementalRange(range, path, errors) {
+function validateIncremental(incremental, path, errors, { effectiveMethod }) {
+  if (!isObject(incremental)) {
+    errors.push(`${path}: must be an object`);
+    return;
+  }
+  checkKeys(
+    incremental,
+    ["param", "field", "format", "range", "lookbackMinutes", "reconcileDays"],
+    path,
+    errors,
+  );
+  const hasParam = incremental.param !== undefined;
+  const hasRange = incremental.range !== undefined;
+  if (hasParam === hasRange) {
+    errors.push(`${path}: must set exactly one of param, range`);
+  } else if (hasParam) {
+    if (
+      typeof incremental.param !== "string" ||
+      !PARAM_PATTERN.test(incremental.param)
+    )
+      errors.push(`${path}.param: required parameter name`);
+    if (!isFieldName(incremental.field))
+      errors.push(`${path}.field: required record field name`);
+    if (!INCREMENTAL_FORMATS.includes(incremental.format))
+      errors.push(
+        `${path}.format: must be one of ${INCREMENTAL_FORMATS.join(", ")}`,
+      );
+  } else {
+    if (incremental.format !== undefined)
+      errors.push(`${path}.format: belongs in ${path}.range with a range`);
+    if (incremental.field !== undefined && !isFieldName(incremental.field))
+      errors.push(`${path}.field: must be a record field name`);
+    validateRange(incremental.range, `${path}.range`, errors, {
+      effectiveMethod,
+    });
+  }
+  if (
+    incremental.lookbackMinutes !== undefined &&
+    !(
+      Number.isInteger(incremental.lookbackMinutes) &&
+      incremental.lookbackMinutes >= 0
+    )
+  )
+    errors.push(`${path}.lookbackMinutes: must be an integer >= 0`);
+  if (
+    incremental.reconcileDays !== undefined &&
+    !isPositiveInt(incremental.reconcileDays)
+  )
+    errors.push(`${path}.reconcileDays: must be an integer >= 1`);
+}
+
+function validateRange(range, path, errors, { effectiveMethod }) {
   if (!isObject(range)) {
     errors.push(`${path}: must be an object`);
     return;
@@ -550,8 +584,12 @@ function validateIncrementalRange(range, path, errors) {
     errors.push(
       `${path}.format: must be one of ${INCREMENTAL_FORMATS.join(", ")}`,
     );
-  if (range.in !== undefined && !PARAM_PLACEMENTS.includes(range.in))
-    errors.push(`${path}.in: must be one of ${PARAM_PLACEMENTS.join(", ")}`);
+  if (range.in !== undefined) {
+    if (!PLACEMENTS.includes(range.in))
+      errors.push(`${path}.in: must be one of ${PLACEMENTS.join(", ")}`);
+    else if (range.in === "body" && effectiveMethod !== "POST")
+      errors.push(`${path}.in: "body" needs method "POST" on this resource`);
+  }
   if (range.maxSpanDays !== undefined && !isPositiveInt(range.maxSpanDays))
     errors.push(`${path}.maxSpanDays: must be an integer >= 1`);
   if (
@@ -561,57 +599,101 @@ function validateIncrementalRange(range, path, errors) {
     errors.push(`${path}.historyStartDays: must be an integer >= 1`);
 }
 
-function validateIncremental(incremental, path, errors) {
-  if (!isObject(incremental)) {
-    errors.push(`${path}: must be an object`);
-    return;
-  }
-  checkKeys(
-    incremental,
-    ["param", "range", "field", "format", "lookbackMinutes", "reconcileDays"],
-    path,
-    errors,
-  );
-  // POST-BODY-WINDOWS: exactly one of the single-param form (`param` +
-  // `format`) and the date-range form (`range`, which carries its own format).
-  const hasRange = incremental.range !== undefined;
-  if (hasRange) {
-    if (incremental.param !== undefined)
-      errors.push(`${path}.param: not allowed together with range`);
-    if (incremental.format !== undefined)
-      errors.push(`${path}.format: belongs in range.format when range is set`);
-    validateIncrementalRange(incremental.range, `${path}.range`, errors);
-    if (
-      incremental.field !== undefined &&
-      (typeof incremental.field !== "string" || incremental.field.length === 0)
-    )
-      errors.push(`${path}.field: must be a record field name`);
-  } else {
-    if (
-      typeof incremental.param !== "string" ||
-      !PARAM_PATTERN.test(incremental.param)
-    )
-      errors.push(`${path}.param: required parameter name`);
-    if (typeof incremental.field !== "string" || incremental.field.length === 0)
-      errors.push(`${path}.field: required record field name`);
-    if (!INCREMENTAL_FORMATS.includes(incremental.format))
+/**
+ * The placeholders a string value may carry at run time. A body string may
+ * use any of them (and a connection reference); a query string is only
+ * checked for the `window.`, `run.` and `parent.` forms, so a brace that
+ * means something to the provider is left alone, as it always was.
+ */
+function checkRuntimePlaceholders(
+  value,
+  path,
+  errors,
+  { parentField, ranged, strict, fields },
+) {
+  for (const match of value.matchAll(PLACEHOLDER_PATTERN)) {
+    const placeholder = match[1];
+    if (placeholder === RUN_TODAY) continue;
+    if (WINDOW_PLACEHOLDERS.includes(placeholder)) {
+      if (!ranged)
+        errors.push(
+          `${path}: {${placeholder}} is only allowed on a resource with incremental.range`,
+        );
+      continue;
+    }
+    if (placeholder.startsWith(PARENT_PREFIX)) {
+      if (parentField === null || placeholder !== `parent.${parentField}`)
+        errors.push(
+          `${path}: placeholder {${placeholder}} is only allowed as {parent.<field>} of this resource's parent`,
+        );
+      continue;
+    }
+    if (strict && fields && REFERENCE_PATTERN.test(placeholder)) {
+      checkReference(placeholder, fields, path, errors, {
+        nonSensitiveOnly: true,
+        where: "a request body",
+      });
+      continue;
+    }
+    if (strict || /^(window|run)\./.test(placeholder))
       errors.push(
-        `${path}.format: must be one of ${INCREMENTAL_FORMATS.join(", ")}`,
+        `${path}: placeholder {${placeholder}} is not one of {config.<field>}, a non-sensitive {fields.<field>}, {parent.<field>}, {window.start}, {window.end}, {run.today}`,
       );
   }
-  if (
-    incremental.lookbackMinutes !== undefined &&
-    !(
-      Number.isInteger(incremental.lookbackMinutes) &&
-      incremental.lookbackMinutes >= 0
-    )
-  )
-    errors.push(`${path}.lookbackMinutes: must be an integer >= 0`);
-  if (
-    incremental.reconcileDays !== undefined &&
-    !isPositiveInt(incremental.reconcileDays)
-  )
-    errors.push(`${path}.reconcileDays: must be an integer >= 1`);
+}
+
+/**
+ * A JSON `body` template: an object whose values are scalars, null, objects
+ * or arrays; every string is checked for placeholders. `scope` says which
+ * runtime placeholders this body may carry (none of the parent / window ones
+ * in `$.defaults.body`).
+ */
+function validateBody(body, path, errors, fields, scope) {
+  if (!isObject(body)) {
+    errors.push(`${path}: must be a JSON object`);
+    return;
+  }
+  const walk = (value, at) => {
+    if (typeof value === "string") {
+      checkRuntimePlaceholders(value, at, errors, {
+        ...scope,
+        strict: true,
+        fields,
+      });
+    } else if (Array.isArray(value)) {
+      value.forEach((item, i) => walk(item, `${at}[${i}]`));
+    } else if (isObject(value)) {
+      for (const [key, item] of Object.entries(value))
+        walk(item, `${at}.${key}`);
+    } else if (
+      value !== null &&
+      typeof value !== "number" &&
+      typeof value !== "boolean"
+    ) {
+      errors.push(`${at}: must be a JSON value`);
+    }
+  };
+  walk(body, path);
+}
+
+/** Every string in a JSON value, nested objects and arrays included. */
+function* _strings(value) {
+  if (typeof value === "string") yield value;
+  else if (Array.isArray(value))
+    for (const item of value) yield* _strings(item);
+  else if (isObject(value))
+    for (const item of Object.values(value)) yield* _strings(item);
+}
+
+function validateQueryPlaceholders(query, path, errors, scope) {
+  if (!isObject(query)) return;
+  for (const [key, value] of Object.entries(query)) {
+    if (typeof value === "string")
+      checkRuntimePlaceholders(value, `${path}.${key}`, errors, {
+        ...scope,
+        strict: false,
+      });
+  }
 }
 
 function validateLimits(limits, errors) {
@@ -647,81 +729,6 @@ function validateLimits(limits, errors) {
     errors.push(`${path}.requestsPerSecond: must be a number > 0`);
 }
 
-/**
- * POST-BODY-WINDOWS: a JSON body template. Keys are parameter names; string
- * values may carry `{fields.<name>}` / `{config.<name>}` (never a sensitive
- * recipe field — a secret must not be templated into a body), `{parent.<field>}`
- * (fan-out children only), `{window.start}` / `{window.end}` (resources with a
- * window) and `{run.today}`. Other scalars pass through as-is; nested objects
- * and arrays are walked with the same rules.
- */
-function validateBody(
-  body,
-  path,
-  fields,
-  errors,
-  { parentField = null, windowed = false } = {},
-  depth = 0,
-) {
-  if (!isObject(body)) {
-    errors.push(`${path}: must be a JSON object`);
-    return;
-  }
-  if (depth > MAX_BODY_DEPTH) {
-    errors.push(`${path}: nested deeper than ${MAX_BODY_DEPTH} levels`);
-    return;
-  }
-  const walk = (value, at) => {
-    if (typeof value === "string") {
-      for (const match of value.matchAll(PLACEHOLDER_PATTERN)) {
-        const placeholder = match[1];
-        if (REFERENCE_PATTERN.test(placeholder)) {
-          checkReference(placeholder, fields, at, errors, {
-            nonSensitiveOnly: true,
-          });
-        } else if (placeholder.startsWith("parent.")) {
-          if (parentField === null || placeholder !== `parent.${parentField}`)
-            errors.push(
-              `${at}: placeholder {${placeholder}} is only allowed as {parent.<field>} on a resource with a parent`,
-            );
-        } else if (placeholder.startsWith("window.")) {
-          if (!RUNTIME_PLACEHOLDERS.includes(placeholder) || !windowed)
-            errors.push(
-              `${at}: placeholder {${placeholder}} is only allowed on a resource with an incremental window`,
-            );
-        } else if (!RUNTIME_PLACEHOLDERS.includes(placeholder)) {
-          errors.push(
-            `${at}: unknown placeholder {${placeholder}} (allowed: {fields.<name>}, {config.<name>}, {parent.<field>}, {window.start}, {window.end}, {run.today})`,
-          );
-        }
-      }
-    } else if (Array.isArray(value)) {
-      value.forEach((item, i) => walk(item, `${at}[${i}]`));
-    } else if (isObject(value)) {
-      validateBody(value, at, fields, errors, { parentField, windowed }, depth + 1);
-    } else if (value !== null && !isScalar(value)) {
-      errors.push(`${at}: must be a JSON value`);
-    }
-  };
-  for (const [key, value] of Object.entries(body)) {
-    if (!PARAM_PATTERN.test(key))
-      errors.push(`${path}.${key}: invalid parameter name`);
-    walk(value, `${path}.${key}`);
-  }
-}
-
-/** True when the body (walked recursively) carries `{parent.<field>}`. */
-function bodyUsesParent(body, parentField) {
-  const needle = `{parent.${parentField}}`;
-  const seen = (value) => {
-    if (typeof value === "string") return value.includes(needle);
-    if (Array.isArray(value)) return value.some(seen);
-    if (isObject(value)) return Object.values(value).some(seen);
-    return false;
-  };
-  return isObject(body) && seen(body);
-}
-
 function validateDefaults(defaults, fields, errors) {
   const path = "$.defaults";
   if (!isObject(defaults)) {
@@ -734,30 +741,29 @@ function validateDefaults(defaults, fields, errors) {
     path,
     errors,
   );
-  // POST-BODY-WINDOWS: method + body defaults (resource-level overrides;
-  // bodies merge shallowly, resource over defaults).
   if (defaults.method !== undefined && !METHODS.includes(defaults.method))
     errors.push(`${path}.method: must be one of ${METHODS.join(", ")}`);
   if (defaults.body !== undefined) {
-    if ((defaults.method ?? "GET") !== "POST")
-      errors.push(`${path}.body: only allowed with method "POST"`);
-    validateBody(defaults.body, `${path}.body`, fields, errors);
+    if (defaults.method !== "POST")
+      errors.push(`${path}.body: only allowed with ${path}.method "POST"`);
+    validateBody(defaults.body, `${path}.body`, errors, fields, {
+      parentField: null,
+      ranged: false,
+    });
   }
-  if (defaults.pagination !== undefined) {
+  // `pagination.in: "body"` needs a POST: checked per resource against its
+  // effective method, since a resource may set `method` over the defaults'.
+  if (defaults.pagination !== undefined)
     validatePagination(defaults.pagination, `${path}.pagination`, errors, {
       partial: false,
     });
-    if (
-      isObject(defaults.pagination) &&
-      defaults.pagination.in === "body" &&
-      (defaults.method ?? "GET") !== "POST"
-    )
-      errors.push(
-        `${path}.pagination.in: "body" needs method "POST" in $.defaults`,
-      );
-  }
-  if (defaults.query !== undefined)
+  if (defaults.query !== undefined) {
     validateStringMap(defaults.query, `${path}.query`, errors);
+    validateQueryPlaceholders(defaults.query, `${path}.query`, errors, {
+      parentField: null,
+      ranged: false,
+    });
+  }
   if (defaults.recordsAt !== undefined)
     validatePointer(defaults.recordsAt, `${path}.recordsAt`, errors);
 }
@@ -799,6 +805,8 @@ function validateResources(resources, defaults, fields, errors) {
         "name",
         "path",
         "primaryKey",
+        "method",
+        "body",
         "query",
         "recordsAt",
         "pagination",
@@ -806,17 +814,10 @@ function validateResources(resources, defaults, fields, errors) {
         "parent",
         "parentKey",
         "shape",
-        "method",
-        "body",
       ],
       path,
       errors,
     );
-    // POST-BODY-WINDOWS: the effective method (resource over defaults) gates
-    // bodies and body-placed params.
-    if (resource.method !== undefined && !METHODS.includes(resource.method))
-      errors.push(`${path}.method: must be one of ${METHODS.join(", ")}`);
-    const method = resource.method ?? defaults?.method ?? "GET";
     if (typeof resource.name !== "string" || !NAME_PATTERN.test(resource.name))
       errors.push(`${path}.name: must match ${NAME_PATTERN}`);
     else if (seen.has(resource.name))
@@ -876,8 +877,34 @@ function validateResources(resources, defaults, fields, errors) {
           `${path}.pagination: not allowed when shape is "object"; the record is read in one request`,
         );
     }
-    if (resource.query !== undefined)
+    // The resource's method over the defaults' over GET; a body (its own or
+    // an inherited one) is only ever sent with a POST.
+    if (resource.method !== undefined && !METHODS.includes(resource.method))
+      errors.push(`${path}.method: must be one of ${METHODS.join(", ")}`);
+    const effectiveMethod =
+      resource.method ??
+      (METHODS.includes(defaults?.method) ? defaults.method : "GET");
+    const parentField =
+      isObject(resource.parent) && isFieldName(resource.parent.field)
+        ? resource.parent.field
+        : null;
+    const ranged =
+      isObject(resource.incremental) &&
+      resource.incremental.range !== undefined;
+    const scope = { parentField, ranged };
+    if (resource.body !== undefined) {
+      if (effectiveMethod !== "POST")
+        errors.push(`${path}.body: only allowed with method "POST"`);
+      validateBody(resource.body, `${path}.body`, errors, fields, scope);
+    } else if (defaults?.body !== undefined && effectiveMethod !== "POST") {
+      errors.push(
+        `${path}.method: "GET" cannot inherit $.defaults.body; a body is only sent with a POST`,
+      );
+    }
+    if (resource.query !== undefined) {
       validateStringMap(resource.query, `${path}.query`, errors);
+      validateQueryPlaceholders(resource.query, `${path}.query`, errors, scope);
+    }
     if (resource.recordsAt !== undefined)
       validatePointer(resource.recordsAt, `${path}.recordsAt`, errors);
     if (resource.pagination !== undefined)
@@ -885,25 +912,22 @@ function validateResources(resources, defaults, fields, errors) {
         partial: true,
       });
     if (resource.incremental !== undefined)
-      validateIncremental(resource.incremental, `${path}.incremental`, errors);
-    // POST-BODY-WINDOWS: a window placed on the body needs a POST.
-    if (
-      isObject(resource.incremental) &&
-      isObject(resource.incremental.range) &&
-      resource.incremental.range.in === "body" &&
-      method !== "POST"
-    )
-      errors.push(
-        `${path}.incremental.range.in: "body" needs method "POST" on this resource or in $.defaults`,
-      );
+      validateIncremental(resource.incremental, `${path}.incremental`, errors, {
+        effectiveMethod,
+      });
 
     const merged = effectivePagination(
       resource.pagination,
       defaults?.pagination,
     );
-    if (isObject(merged) && merged.in === "body" && method !== "POST")
+    if (
+      isObject(merged) &&
+      merged.in === "body" &&
+      effectiveMethod !== "POST" &&
+      shape !== "object"
+    )
       errors.push(
-        `${path}.pagination.in: "body" needs method "POST" on this resource or in $.defaults`,
+        `${path}.pagination.in: "body" needs method "POST" on this resource`,
       );
     if (isObject(resource.pagination) && PAGINATION_STYLES[merged.style]) {
       const effective = PAGINATION_STYLES[merged.style];
@@ -921,7 +945,6 @@ function validateResources(resources, defaults, fields, errors) {
       errors.push(`${path}: needs pagination here or in $.defaults.pagination`);
     }
 
-    let parentField = null;
     if (resource.parent !== undefined) {
       const parent = resource.parent;
       if (!isObject(parent)) {
@@ -943,28 +966,12 @@ function validateResources(resources, defaults, fields, errors) {
           );
         if (typeof parent.field !== "string" || parent.field.length === 0)
           errors.push(`${path}.parent.field: required parent field name`);
-        else parentField = parent.field;
       }
       if (resource.incremental !== undefined)
         errors.push(
           `${path}.incremental: not allowed on a resource with a parent; a child reads its parent's rows of the run`,
         );
     }
-
-    // POST-BODY-WINDOWS: resource body — POST only, placeholders checked
-    // against this resource's parent / window.
-    if (resource.body !== undefined) {
-      if (method !== "POST")
-        errors.push(
-          `${path}.body: only allowed with method "POST" on this resource or in $.defaults`,
-        );
-      validateBody(resource.body, `${path}.body`, fields, errors, {
-        parentField,
-        windowed: resource.incremental !== undefined,
-      });
-    }
-    const parentInBody =
-      parentField !== null && bodyUsesParent(resource.body, parentField);
 
     if (typeof resource.path !== "string" || !resource.path.startsWith("/")) {
       errors.push(`${path}.path: must start with /`);
@@ -987,13 +994,21 @@ function validateResources(resources, defaults, fields, errors) {
             `${path}.path: placeholder {${placeholder}} is only allowed as {parent.<field>}, {config.<field>} or a non-sensitive {fields.<field>}`,
           );
       }
+      // A child names its parent somewhere in the request: the path, or (a
+      // POST) the body or the query, as POST /timecards { userId } does.
+      const parentPlaceholder = `{parent.${parentField}}`;
+      const mentions = (value) =>
+        [...(isObject(value) ? _strings(value) : [])].some((text) =>
+          text.includes(parentPlaceholder),
+        );
       if (
         parentField !== null &&
         !placeholders.includes(`parent.${parentField}`) &&
-        !parentInBody
+        !mentions(resource.body) &&
+        !mentions(resource.query)
       )
         errors.push(
-          `${path}.path: must use {parent.${parentField}} (or carry it in the POST body)`,
+          `${path}.path: must use ${parentPlaceholder} (or the body or query must)`,
         );
       if (/[?#\s]/.test(resource.path.replace(PLACEHOLDER_PATTERN, "")))
         errors.push(
