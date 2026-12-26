@@ -162,12 +162,12 @@ test("validator extension: body only on POST, no secrets in a body, in:body neve
   // a sensitive recipe field templated into a body
   assert.ok(errs((d) => (d.resources[0].body = { key: "{fields.apiKey}" })).some((e) => /sensitive recipe field and cannot appear in a request body/.test(e)));
   // unknown / misplaced placeholders
-  assert.ok(errs((d) => (d.resources[0].body = { x: "{nope}" })).some((e) => /placeholder \\{nope\\} is not one of/.test(e)));
-  assert.ok(errs((d) => (d.resources[0].body = { x: "{parent.UserId}" })).some((e) => /only allowed as \\{parent\\.<field>\\} of this resource's parent/.test(e)));
-  assert.ok(errs((d) => (d.resources[0].body = { x: "{window.start}" })).some((e) => /only allowed on a resource with incremental\\.range/.test(e)));
+  assert.ok(errs((d) => (d.resources[0].body = { x: "{nope}" })).some((e) => /placeholder \{nope\} is not one of/.test(e)));
+  assert.ok(errs((d) => (d.resources[0].body = { x: "{parent.UserId}" })).some((e) => /only allowed as \{parent\.<field>\} of this resource's parent/.test(e)));
+  assert.ok(errs((d) => (d.resources[0].body = { x: "{window.start}" })).some((e) => /only allowed on a resource with incremental\.range/.test(e)));
   assert.deepEqual(errs((d) => (d.resources[1].body = { UsePaging: true, From: "{window.start}", To: "{window.end}", Today: "{run.today}", Nested: { Ids: [1, "{run.today}"] } })), []);
   // pagination.in
-  assert.ok(errs((d) => (d.resources[0].pagination = { style: "link", in: "body" })).some((e) => /pagination\\.in: "body" is not allowed with the link style/.test(e)));
+  assert.ok(errs((d) => (d.resources[0].pagination = { style: "link", in: "body" })).some((e) => /pagination\.in: "body" is not allowed with the link style/.test(e)));
   assert.ok(errs((d) => (d.resources[1].pagination.in = "header")).some((e) => /pagination\.in: must be one of query, body/.test(e)));
   assert.ok(errs((d) => (d.resources[1].method = "GET")).some((e) => /pagination\.in: "body" needs method "POST"/.test(e)));
   assert.ok(errs((d) => (d.resources[1].method = "GET")).some((e) => /incremental\.range\.in: "body" needs method "POST"/.test(e)));
@@ -183,7 +183,7 @@ test("validator extension: body only on POST, no secrets in a body, in:body neve
   assert.deepEqual(errs((d) => (d.resources[1].incremental = { param: "since", field: "PunchDate", format: "date" })), []);
   assert.deepEqual(errs((d) => (d.resources[1].incremental = { param: "since", field: "PunchDate", format: "iso8601" })), []);
   // parent placeholder: body carries it, so the path need not; drop it and the path rule bites
-  assert.ok(errs((d) => (d.resources[2].body = { Date: "{run.today}" })).some((e) => /path: must use \\{parent\\.UserId\\} \\(or the body or query must\\)/.test(e)));
+  assert.ok(errs((d) => (d.resources[2].body = { Date: "{run.today}" })).some((e) => /path: must use \{parent\.UserId\} \(or the body or query must\)/.test(e)));
   assert.deepEqual(errs((d) => ((d.resources[2].body = {}), (d.resources[2].path = "/timecards/{parent.UserId}"))), []);
   // unchanged core rules
   assert.ok(errs((d) => (d.resources[2].shape = "array")).some((e) => /needs pagination/.test(e)));
@@ -484,7 +484,7 @@ test("call: 429 is retried with backoff up to 5 times, then exits 6; 401 exits 4
 test("CLI: --help exits 0 and lists every command; no command exits 2; unknown command exits 2; usage errors exit 2 before any request", () => {
   const help = run(["--help"]);
   assert.equal(help.status, 0);
-  for (const c of ["users", "user <userId>", "punches", "timecard <userId>", "hours", "whoami | ping"]) assert.match(help.stdout, new RegExp(c.replace(/[<>|]/g, "\\$&")), c);
+  for (const c of ["users", "user <userId>", "punches", "timecard <userId>", "hours", "whoami | ping"]) assert.match(help.stdout, new RegExp(c.replace(/[<>|]/g, "\$&")), c);
   assert.equal(run([]).status, 2);
   const unknown = run(["frobnicate"]);
   assert.equal(unknown.status, 2);
