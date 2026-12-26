@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 2,
+  "slug": "uattend",
+  "name": "uAttend",
+  "description": "Connect a uAttend (WorkWell Technologies) time & attendance account: list employees, pull raw punch records for any date range, read per-user pay-period timecards (hours by pay code, approval state, daily punches) from Marvin, and sync users, punches and timecards into the warehouse for payroll, attendance and labour-cost analysis.",
+  "version": "0.1.0",
+  "category": "INTEGRATION",
+  "kind": "integration",
+  "logoUrl": "https://www.google.com/s2/favicons?domain=uattend.com&sz=64",
+  "isPublished": true,
+  "isActive": true,
+  "allowedAuthModes": [
+    "shared",
+    "per_user"
+  ],
+  "defaultAuthMode": "shared",
+  "ownerOrg": {
+    "slug": "uattend",
+    "name": "uAttend (WorkWell Technologies)",
+    "description": "uAttend by WorkWell Technologies — seeded provider organization for the uAttend App bundle.",
+    "logoUrl": "https://www.google.com/s2/favicons?domain=uattend.com&sz=64",
+    "isPublic": true,
+    "isActive": true
+  },
+  "skills": [
+    {
+      "name": "uattend",
+      "enabledByDefault": false,
+      "tags": [
+        "integration",
+        "time-tracking",
+        "attendance",
+        "payroll",
+        "hr",
+        "uattend",
+        "workwell"
+      ]
+    }
+  ],
+  "authenticationMethods": [
+    {
+      "type": "API_KEY",
+      "secretName": "uattend-api-key",
+      "description": "uAttend (WorkWell Technologies) API key. Account-scoped; issued on request by WorkWell Technologies support (tell them the integrating system, how the data will be used and how often it will be called). Sent as x-api-key: <key> to https://api.workwelltech.com."
+    }
+  ],
+  "dataSources": [
+    {
+      "source": "uattend",
+      "connectionProviderKey": "uattend",
+      "engine": "declared"
+    }
+  ]
+}

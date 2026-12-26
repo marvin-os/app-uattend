@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "handEdited": true,
+  "providerKey": "uattend",
+  "displayName": "uAttend",
+  "docsUrl": "https://uattend.zendesk.com/hc/en-us/articles/48783008798875-uAttend-API",
+  "methods": [
+    {
+      "id": "api-key",
+      "authType": "api_key",
+      "audience": "admin",
+      "label": "uAttend API key (issued by WorkWell Technologies support)",
+      "prerequisites": [
+        {
+          "id": "request-api-key",
+          "audience": "admin",
+          "tier": "organization",
+          "summary": "uAttend API keys are not self-service: an account admin requests one from WorkWell Technologies support (the uAttend help desk). The key is account-scoped, grants read access to ALL data in the uAttend account (every user, punch and timecard) and is active the moment it is issued. Support may ask for the system you are integrating, what you will do with the data and how often you will call the API; they can also restrict the key to specific source IP addresses at the API Gateway.",
+          "where": "uAttend support — https://uattend.zendesk.com/hc/en-us (Submit a request) or your WorkWell Technologies account representative",
+          "steps": [
+            "As a uAttend account administrator, open a support request with WorkWell Technologies (https://uattend.zendesk.com/hc/en-us → Submit a request, or email/phone support listed there) asking for an API key for your account",
+            "Tell them: the integrating system is MarvinOS (an AI workspace that reads users, punch records and timecards for reporting and analysis); the intended use is read-only reporting / warehouse sync; the call frequency is low — a handful of requests per sync run, a few runs per day, plus occasional on-demand queries",
+            "If they offer or require IP restriction, ask your MarvinOS administrator for the MarvinOS egress IP addresses and pass them on — otherwise calls will be answered with 403 Forbidden",
+            "The key is active immediately and grants access to all data in the account — treat it like an admin password: do not email it around, and ask support to rotate it if it is ever exposed"
+          ],
+          "fields": []
+        }
+      ],
+      "steps": [
+        "Obtain an API key from WorkWell Technologies support (see the prerequisite above — this is a support request, not a setting in the uAttend web app)",
+        "Open the uAttend App page in MarvinOS and click Connect",
+        "Paste the API key and Save — MarvinOS vaults it and Marvin uses it through the proxy without ever seeing it. Press Test: it calls POST https://api.workwelltech.com/user with an empty JSON body ({}) and expects the account's user list (HTTP 200)"
+      ],
+      "fields": [
+        {
+          "name": "apiKey",
+          "label": "API key",
+          "sensitive": true,
+          "required": true,
+          "where": "Issued by WorkWell Technologies (uAttend) support on request from an account administrator — https://uattend.zendesk.com/hc/en-us.",
+          "format": "^\\s*\\S{16,256}\\s*$",
+          "helper": "Sent as the x-api-key header on every call to https://api.workwelltech.com. The key is account-scoped and read-only in this app (users, punch reports, timecards). Ask WorkWell support to rotate it if it is ever exposed.",
+          "placeholder": "paste the API key WorkWell Technologies support sent you"
+        }
+      ],
+      "reconnect": "api_key",
+      "test": {
+        "method": "POST",
+        "path": "/user",
+        "baseUrl": "https://api.workwelltech.com",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {},
+        "expect": {
+          "status": 200,
+          "note": "POST /user with body {} and x-api-key: <key> returns {\"Users\": [...]} — the account's user list. 401 {\"message\":\"Unauthorized\"} = the key is wrong or revoked; 403 {\"message\":\"Forbidden\"} = an IP/network restriction on the key is blocking MarvinOS (give WorkWell support the MarvinOS egress IPs) or the key lacks permission; 403 \"Missing Authentication Token\" or 404 = wrong endpoint URL; 429 = rate limited, wait and retry."
+        }
+      }
+    }
+  ],
+  "sharing": {
+    "default": "organization",
+    "allowed": [
+      "organization",
+      "user"
+    ]
+  },
+  "agentGuidance": "Connecting uAttend means saving one field — the account's API key — on the uAttend App page in MarvinOS (or through a vault link Marvin sends). Never ask the user to paste the key into chat. The key is NOT self-service: an account administrator must request it from WorkWell Technologies support (https://uattend.zendesk.com/hc/en-us), telling them the integrating system (MarvinOS), the intended use (read-only reporting / warehouse sync) and the call frequency (low); it is account-scoped, active immediately and grants access to all users, punches and timecards. If the connection Test answers 403, explain that WorkWell may have IP-restricted the key and that support needs the MarvinOS egress IPs; 401 means the key is wrong or was rotated. One key covers the whole uAttend account, so it is normally connected once and shared with the organization — check whether it is already connected before asking for a new key. The API is read-only (users, punch reports, timecards); there is nothing Marvin can change in uAttend."
+}

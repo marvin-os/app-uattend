@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "source": "uattend",
+  "connectionProviderKey": "uattend",
+  "baseUrl": "https://api.workwelltech.com",
+  "auth": {
+    "scheme": "header",
+    "name": "x-api-key",
+    "value": "fields.apiKey"
+  },
+  "defaults": {
+    "method": "POST",
+    "body": {}
+  },
+  "limits": {
+    "maxInFlight": 1,
+    "requestsPerSecond": 2
+  },
+  "resources": [
+    {
+      "name": "users",
+      "path": "/user",
+      "primaryKey": "UserId",
+      "recordsAt": "/Users",
+      "body": {},
+      "pagination": {
+        "style": "link"
+      }
+    },
+    {
+      "name": "punches",
+      "path": "/reports/punch",
+      "primaryKey": "Id",
+      "recordsAt": "/PunchReportLineItems",
+      "body": {
+        "UsePaging": true
+      },
+      "pagination": {
+        "style": "page",
+        "in": "body",
+        "pageParam": "PageNumber",
+        "sizeParam": "PageSize",
+        "size": 100,
+        "firstPage": 0
+      },
+      "incremental": {
+        "range": {
+          "startParam": "StartDate",
+          "endParam": "EndDate",
+          "format": "date",
+          "in": "body",
+          "maxSpanDays": 90,
+          "historyStartDays": 730
+        },
+        "field": "Id",
+        "lookbackMinutes": 10080,
+        "reconcileDays": 30
+      }
+    },
+    {
+      "name": "timecards",
+      "path": "/timecards",
+      "primaryKey": "UserId",
+      "parentKey": "UserId",
+      "shape": "object",
+      "parent": {
+        "resource": "users",
+        "field": "UserId"
+      },
+      "body": {
+        "UserId": "{parent.UserId}",
+        "Date": "{run.today}"
+      }
+    }
+  ]
+}

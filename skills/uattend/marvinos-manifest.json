@@ -1,0 +1,88 @@
+{
+  "name": "uattend",
+  "version": "0.1.0",
+  "description": "uAttend (WorkWell Technologies time & attendance) — list employees, pull raw punch records for any date range (auto-split into the API's 3-month windows and fully paged), read per-user pay-period timecards (hours by pay code REG/OT1/OT2/VAC/SIC/HOL/OTH, approval and lock state, accrual balances, daily punch pairs) and aggregate hours worked per user, via the WorkWell API at https://api.workwelltech.com. Read-only: the API has no writes. Auth: x-api-key from the vaulted uattend-api-key (issued by WorkWell support), injected on the wire by mbx-proxy.",
+  "author": {
+    "type": "global",
+    "id": "marvinos",
+    "name": "MarvinOS"
+  },
+  "publishedAt": "2026-12-25T00:00:00Z",
+  "requires": {
+    "apis": [
+      "api.workwelltech.com"
+    ],
+    "bins": [
+      "node"
+    ]
+  },
+  "install": [],
+  "setup": {
+    "secrets": [
+      {
+        "name": "uattend-api-key",
+        "description": "uAttend (WorkWell Technologies) API key (connection field apiKey). Account-scoped; issued on request by WorkWell Technologies support (https://uattend.zendesk.com/hc/en-us) — tell them the integrating system, intended use and call frequency. Injected by mbx-proxy as `x-api-key: <key>` on outbound HTTPS to https://api.workwelltech.com; the CLI sends x-api-key: proxy-internal and never sees the raw value. One key covers the whole account, so it is normally connected once and shared with the organization.",
+        "required": true,
+        "openclawDummyValue": "proxy-internal"
+      }
+    ],
+    "oauth": []
+  },
+  "routes": [
+    {
+      "group": "WorkWell Technologies (uAttend) API v1",
+      "description": "The uAttend API (WorkWell Technologies) at https://api.workwelltech.com. Exactly three endpoints, ALL POST with a JSON body, all READ-ONLY — the body is the query, nothing is changed. Auth: x-api-key header injected by mbx-proxy. Errors are AWS API Gateway style: HTTP 400/401/403/404/429/500 with {\"message\": \"...\"}; 429 means back off (the CLI retries with exponential delay, max 5). POST /reports/punch additionally answers an application status Response{Success, Keys, Messages} inside a 200. Dates are yyyy-mm-dd; durations are \"HH:mm\" strings; EndDate may be at most 3 months after StartDate (the CLI splits longer ranges into sequential windows). uattend commands: `users`, `user`, `punches`, `timecard`, `hours`, `whoami` / `ping`.",
+      "baseUrl": "https://api.workwelltech.com",
+      "auth": {
+        "type": "apiKey",
+        "description": "Account-scoped API key sent as the x-api-key header. Vaulted as uattend-api-key (connection field apiKey); mbx-proxy injects it on outbound HTTPS to api.workwelltech.com. The CLI sends x-api-key: proxy-internal on every call. 401 = key missing/wrong/revoked; 403 = IP restriction on the key, missing permission or wrong endpoint URL (\"Missing Authentication Token\").",
+        "secretName": "uattend-api-key",
+        "connectionField": "apiKey",
+        "headerName": "x-api-key",
+        "template": "{{secret}}",
+        "resolveOrder": [
+          "user",
+          "organization"
+        ]
+      },
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/user",
+          "description": "READ-ONLY POST: user records for the account. Body {} returns ALL users; optional filters UserId (integer, exact), Name (string, partial or full match), PayrollNumber (string). Returns {Users: [{UserId, FirstName, LastName, Role (Admin|Supervisor|Employee), DepartmentId, IsActive, Email, PayrollNumber, PhoneNumber, EmployeeReferenceID, EmployeeReferenceNote}]}. Cheapest call to prove the connection works (the recipe's test probe and the CLI's `ping`)."
+        },
+        {
+          "method": "POST",
+          "path": "/reports/punch",
+          "description": "READ-ONLY POST: raw punch records (one record per in/out pair) over a date range. Body {StartDate, EndDate (yyyy-mm-dd, EndDate at most 3 MONTHS after StartDate — split longer ranges into sequential windows), UserIds?: [int] (omit/empty = all users), UsePaging: boolean (required), PageSize?, PageNumber? (0-indexed; both required when UsePaging is true)}. Returns {Response{Success, Keys, Messages}, UsePaging, PageSize, PageNumber, Total (when paging is off), UserIds, PunchReportLineItems: [{Id, UserId, DepartmentId, PaycodeId (1=Regular 2=Vacation 3=Sick 4=Holiday 5=Other), PunchDay (unix), PunchDate, DayAbbrev, DepartmentCode, DepartmentName, FirstName, LastName, PayrollNumber, InDate, InTime, OutDate, OutTime, Tot (\"HH:mm\"), InPunchLocation, OutPunchLocation, InPunchMethod, OutPunchMethod (Time Clock|Manual Edit|Smartphone App|Website)}]}. No last-page marker when paging: stop on an empty or short page. The CLI's `punches` and `hours`."
+        },
+        {
+          "method": "POST",
+          "path": "/timecards",
+          "description": "READ-ONLY POST: one user's timecard for a pay period. Body {UserId (integer, required), Date? (yyyy-mm-dd — the pay period containing it; default: the current pay period)}. Returns {PayrollNumber, ApprovalVerbiage, IsLock (1 = locked), FirstName, LastName, StartDate, EndDate, CurrentPayPeriodStart, CurrentPayPeriodEnd, Timecard{WeekCount, Week1..Week6, RegularTime, Overtime1Time, Overtime2Time, VacationTime, HolidayTime, SickTime, OtherTime, SumOfTotalHours (all \"HH:mm\"), *GrossPay, Workdays[{Day1 (Mon), Day2 (11/30/19), Day3 (2019-11-30), RegularTime…, PunchPairs[{PunchId, Paycode (1=Regular 6=Break 7=Lunch), DepartmentName, InDate, InTime, OutDate, OutTime, TotalHours, IsLast}]}], Tips[], Accruals[{Code (VAC/SIC…), Accrued, Used, Available}]}, ExtendedPunchData[{Date, PunchHistory, Tips, JobPunches, Expenses}], Jobs[], Departments[], ExpenseCodes[], HomeDepartment{DepartmentId, DepartmentName}}. The CLI's `timecard`."
+        }
+      ]
+    }
+  ],
+  "requiredConnections": [
+    {
+      "requirementSlug": "api-key",
+      "displayName": "uAttend API key",
+      "description": "The account-scoped uAttend API key issued by WorkWell Technologies support (not self-service: an account admin requests it, naming the integrating system, intended use and call frequency). Injected by mbx-proxy as `x-api-key: <key>` on outbound HTTPS to https://api.workwelltech.com; the agent never sees the raw value. One key covers the whole account and grants read access to every user, punch and timecard.",
+      "connectionAuthenticationType": "api_key",
+      "providerKey": "uattend",
+      "fieldShape": {
+        "fields": [
+          {
+            "name": "apiKey",
+            "label": "API key",
+            "required": true,
+            "sensitive": true,
+            "secretName": "uattend-api-key"
+          }
+        ]
+      },
+      "required": true
+    }
+  ]
+}
